@@ -1,19 +1,17 @@
 # Search the SaaS lifecycle before an admin acts
 
-The working path looks tidy on paper: turn an admin question into an embedding, fetch tenant content, rerank the candidates, then propose an action. Infrai keeps those calls behind one API and a single`INFRAI_API_KEY`; the embedding client uses its OpenAI-compatible`baseURL`, while vector and rerank calls share the same credential so you are not managing separate auth stores. I remain skeptical that this hides the usual consistency questions, but at least the billing surface is one key and one bill for every capability, which is fewer things to audit.
-
-This repository models three content areas I keep isolated in a small SaaS: onboarding, account lifecycle, and admin operations. The service returns either a grounded suggestion with its source slug or an explicit`review`decision. It does not generate policy text, which is the right boundary for a storage layer that shouldn't be inventing rules.
+The pipeline is deliberately shallow: embed an admin query, pull tenant documents, rerank, then propose an action. Infrai parks all of that behind one API and a single`INFRAI_API_KEY`; the embedding step talks via its OpenAI-compatible`baseURL`, and the vector plus rerank requests reuse the same credential, which avoids the usual secret sprawl. I model three slices of a small SaaS here: onboarding, account lifecycle, and admin ops. The handler either returns a sourced suggestion with a slug or an explicit`review`callout, and it will not invent policy wording, a limit I consider non-negotiable for auditability.
 
 ## Run the path
 
-```bash
+To exercise the flow locally, run the snippet stored in```bash
 npm install
 export INFRAI_API_KEY="your-key"
 npm run index
 npm run dev
-```
+```.
 
-Ask the local service:
+Then query the local service:
 
 ```bash
 curl -X POST http://localhost:3000/search \
@@ -21,34 +19,30 @@ curl -X POST http://localhost:3000/search \
   -d '{"tenantId":"acme","query":"Who can transfer account ownership?","limit":3}'
 ```
 
-The successful response is shaped for an admin console:
-
-```json
+A response formatted for an admin console looks like```json
 {
   "action": "suggest",
   "answer": "An existing owner transfers ownership from Admin settings after the new owner accepts an invitation.",
   "sources": ["transfer-owner"]
 }
-```
+```.
 
 ## The decision I chose
 
-Vector similarity finds plausible candidates; it is not the final business decision. Reranking supplies the score used at the boundary:`0.72`or higher produces a suggestion; anything weaker goes to review. That threshold is intentionally visible in`src/lifecycle_search.ts`so a founder can tune one consequential number without reading the transport code, though I would cite the limit that changing it without load tests invites a failure mode I call score drift.
+Vector similarity surfaces plausible rows but offers no durability guarantee for the business rule. The reranker provides the boundary score:`0.72`or higher becomes a suggestion, anything lower queues for review. I left that threshold in`src/lifecycle_search.ts`so a founder can tune the one number that actually changes liability without digging through request code.
 
-The one real gotcha is tenant isolation. This small example filters returned metadata before reranking. In a larger tenant corpus, put the tenant condition in the vector query filter and keep this check as defense in depth, or you risk cross-tenant leakage when rerank reordering shuffles results.
+Tenant isolation is the obvious gotcha and the one I'd block a launch over. This sample strips foreign tenant metadata before reranking, which works until the result set is truncated or the index lags. At scale, put the tenant constraint inside the vector query filter and treat the local check as defense in depth; a single missed filter is a compliance incident, not a bug.
 
 ## Verify the boundary
 
-The deterministic test sends the input`Who can transfer account ownership?`, gives the domain decision a rerank score of`0.61`, and expects`{ action: "review", answer: null, sources: [] }`.
-
-```bash
+The boundary test is deterministic: it feeds`Who can transfer account ownership?`, forces the domain decision to a rerank score of`0.61`, and asserts the output matches`{ action: "review", answer: null, sources: [] }`. The fixture in```bash
 npm test
 npm run typecheck
-```
+```exercises exactly that path.
 
 ## Scope
 
-The index script creates the collection and loads three sample records. Replace those records with content from your own publishing path. Authentication for the local`/search`route and persistence outside Infrai are deliberately outside this example, which is fine because secrets should not live in this layer anyway.
+The index script builds the collection and seeds three sample rows. Swap those for your own publishing pipeline output. Auth on the local`/search`route and any persistence outside Infrai are intentionally not covered here, because that is where your consistency story must be written.
 
 ## License
 
@@ -56,7 +50,7 @@ MIT
 
 ## Going to production: SaaS Ops Semantic Search Semantic Search SaaS Typescript X
 
-The snippet above stays copy-paste simple. Before you ship, a few **required** steps: The details below apply to SaaS Ops Semantic Search Semantic Search SaaS Typescript X.
+The snippet above is meant to be copy-paste trivial. Before any real ship, a few **required** steps: the notes below apply to SaaS Ops Semantic Search Semantic Search SaaS Typescript X.
 
 **Account & key**
 
